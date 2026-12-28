@@ -3,11 +3,11 @@ import hashlib
 import io
 import json
 import os
-import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import wave
@@ -424,16 +424,16 @@ except KeyboardInterrupt:
                     child.stdin.write(pcm[:split])
                     child.stdin.flush()
                     output = b''
-                    deadline = time.monotonic() + 15
+                    watchdog = threading.Timer(15, child.kill)  # ends a stuck read
+                    watchdog.start()
                     while True:
                         if any(e['type'] == 'partial' and (e['open'] or e['tail'])
                                for e in map(json.loads, output.split(b'\n')[:-1])):
                             break
-                        ready, _, _ = select.select([child.stdout], [], [], max(0, deadline - time.monotonic()))
-                        self.assertTrue(ready, 'no partial event before stdin closed')
                         block = os.read(child.stdout.fileno(), 4096)
                         self.assertTrue(block, 'stream exited before emitting a partial event')
                         output += block
+                    watchdog.cancel()
                     if interrupt:
                         child.send_signal(signal.SIGINT)
                         self.assertEqual(child.wait(timeout=10), 130)
