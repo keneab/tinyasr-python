@@ -6,6 +6,7 @@ if [[ $# != 2 ]]; then
     exit 2
 fi
 python=$1
+ext=
 bin=bin
 wheel="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 work=$(mktemp -d)
@@ -13,10 +14,10 @@ trap 'rm -r -- "$work"' EXIT
 cp -R tests "$work/"
 cd "$work"
 uv venv --python "$python" env
-[[ -d env/Scripts ]] && bin=Scripts
-uv pip install --python "env/$bin/python" --only-binary=:all: "$wheel"
+[[ -d env/Scripts ]] && bin=Scripts && ext=.exe
+uv pip install --python "env/$bin/python$ext" --only-binary=:all: "$wheel"
 unset PYTHONPATH
-PATH="$work/env/$bin" TINYASR_TEST_LIVE=1 "env/$bin/python" -c '
+PATH="$work/env/$bin" TINYASR_TEST_LIVE=1 "env/$bin/python$ext" -c '
 import shutil, sys, unittest
 from pathlib import Path
 import tinyasr
