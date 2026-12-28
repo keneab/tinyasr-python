@@ -3,11 +3,11 @@ import hashlib
 import io
 import json
 import os
-import select
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import wave
@@ -225,7 +225,8 @@ class LocalTests(unittest.TestCase):
         fail = cli(FIXTURE, '--model', 'ar', '--offline', '--threads', 2**64)
         self.assertEqual(fail.returncode, 1)
         self.assertEqual(fail.stderr, 'tinyasr: threads must be an integer from 1 to 64\n')
-
+    
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
     def test_named_pipe_is_not_a_model(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'model.tzf'
@@ -279,7 +280,16 @@ class CacheTests(unittest.TestCase):
                 opener.return_value.open.return_value = io.BytesIO(data)
                 self.assertEqual(_models._cached('ar', False).read_bytes(), data)
 
-
+def send_ctrl_c(child):
+    # A helper joins the child's console and presses Ctrl+C there.
+    subprocess.run([sys.executable, '-c', '''
+import ctypes, sys
+k = ctypes.windll.kernel32
+k.FreeConsole()
+assert k.AttachConsole(int(sys.argv[1]))
+k.SetConsoleCtrlHandler(None, True)
+assert k.GenerateConsoleCtrlEvent(0, 0)
+''', str(child.pid)], check=True, timeout=10)
 @unittest.skipUnless(os.environ.get('TINYASR_TEST_LIVE'), 'requires model downloads')
 class InstalledSmoke(unittest.TestCase):
     @classmethod
@@ -340,8 +350,8 @@ from tinyasr import Model, _audio
 
 model = Model(sys.argv[2], vad=sys.argv[3], offline=True)
 pcm = b''.join(_audio.chunks(Path(sys.argv[1]))) * 40
-signal.signal(signal.SIGALRM, signal.default_int_handler)
-signal.setitimer(signal.ITIMER_REAL, 0.1)
+import _thread, threading
+threading.Timer(0.1, _thread.interrupt_main).start()
 try:
     model._native.transcribe([pcm], ['ar'])
 except KeyboardInterrupt:
@@ -415,26 +425,35 @@ except KeyboardInterrupt:
         split = 32_000 * 4 + 1
         command = [str(Path(sys.executable).with_name('tinyasr')), 'stream', '--model', str(recognizer),
                    '--vad', str(vad), '--offline', '--language', 'ar']
+        if os.name == 'nt':
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
         for interrupt in (False, True):
             with self.subTest(interrupt=interrupt), subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0),
             ) as child:
                 try:
                     child.stdin.write(pcm[:split])
                     child.stdin.flush()
                     output = b''
-                    deadline = time.monotonic() + 15
+                    watchdog = threading.Timer(15, child.kill)  # ends a stuck read
+                    watchdog.start()
                     while True:
                         if any(e['type'] == 'partial' and (e['open'] or e['tail'])
                                for e in map(json.loads, output.split(b'\n')[:-1])):
                             break
-                        ready, _, _ = select.select([child.stdout], [], [], max(0, deadline - time.monotonic()))
-                        self.assertTrue(ready, 'no partial event before stdin closed')
                         block = os.read(child.stdout.fileno(), 4096)
                         self.assertTrue(block, 'stream exited before emitting a partial event')
                         output += block
+                    watchdog.cancel()
                     if interrupt:
-                        child.send_signal(signal.SIGINT)
+                        if os.name == 'nt':
+                            send_ctrl_c(child)
+                            time.sleep(0.5)
+                            child.stdin.close()  # Ctrl+C doesn't wake a pipe read
+                        else:
+                            child.send_signal(signal.SIGINT)
                         self.assertEqual(child.wait(timeout=10), 130)
                         remaining, stderr = child.communicate(timeout=10)
                         self.assertIn(b'interrupted', stderr)
@@ -529,8 +548,10 @@ with model.stream() as stream:
             raise AssertionError('finish was not in progress when the signal ran')
         raise KeyboardInterrupt
 
-    signal.signal(signal.SIGALRM, interrupt)
-    signal.setitimer(signal.ITIMER_REAL, 0.001)
+    import _thread, threading
+    signal.signal(signal.SIGINT, interrupt)
+    timer = threading.Timer(0.001, _thread.interrupt_main)
+    timer.start()
     try:
         stream.finish()
     except KeyboardInterrupt:
@@ -538,7 +559,7 @@ with model.stream() as stream:
     else:
         raise AssertionError('finish was not interrupted')
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        timer.cancel()
 
     assert stream.finish() == ()
     try:
