@@ -225,7 +225,8 @@ class LocalTests(unittest.TestCase):
         fail = cli(FIXTURE, '--model', 'ar', '--offline', '--threads', 2**64)
         self.assertEqual(fail.returncode, 1)
         self.assertEqual(fail.stderr, 'tinyasr: threads must be an integer from 1 to 64\n')
-
+    
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "needs named pipes")
     def test_named_pipe_is_not_a_model(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'model.tzf'
