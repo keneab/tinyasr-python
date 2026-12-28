@@ -71,8 +71,10 @@ jobs:
         run: |
           wheel="dist/tinyasr-${TINYASR_VERSION}-cp312-abi3-${WHEEL_PLATFORM}.whl"
           mise install python@3.14.7
-          mise exec -- bash scripts/test-wheel.sh "$(mise where python)/bin/python" "$wheel"
-          mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/bin/python" "$wheel"
+          exe=bin/python
+          [[ $RUNNER_OS == Windows ]] && exe=python.exe
+          mise exec -- bash scripts/test-wheel.sh "$(mise where python)/$exe" "$wheel"
+          mise exec -- bash scripts/test-wheel.sh "$(mise where python@3.14.7)/$exe" "$wheel"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: inputs.release-artifacts
         with:

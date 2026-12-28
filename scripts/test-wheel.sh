@@ -6,15 +6,17 @@ if [[ $# != 2 ]]; then
     exit 2
 fi
 python=$1
+bin=bin
+[[ $OSTYPE == msys* ]] && bin=Scripts
 wheel="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 cp -R tests "$work/"
 cd "$work"
 uv venv --python "$python" env
-uv pip install --python env/bin/python --only-binary=:all: "$wheel"
+uv pip install --python "env/$bin/python" --only-binary=:all: "$wheel"
 unset PYTHONPATH
-PATH="$work/env/bin" TINYASR_TEST_LIVE=1 env/bin/python -c '
+PATH="$work/env/$bin" TINYASR_TEST_LIVE=1 "env/$bin/python" -c '
 import shutil, sys, unittest
 from pathlib import Path
 import tinyasr
