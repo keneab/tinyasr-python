@@ -24,8 +24,14 @@ jobs:
             wheel-platform: manylinux_2_28_x86_64
           - os: macos-15
             wheel-platform: macosx_14_0_arm64
+          - os: windows-2025
+            wheel-platform: win_amd64
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -54,6 +60,11 @@ jobs:
         run: |
           test "$(uname -m)" = arm64
           mise run build
+      - name: Build Windows x64 wheel
+        if: runner.os == 'Windows'
+        run: |
+          bash scripts/fetch-upstream.sh
+          mise exec -- uv build --no-sources
       - name: Test installed wheels outside the checkout
         env:
           WHEEL_PLATFORM: ${{ matrix.wheel-platform }}
