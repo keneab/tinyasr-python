@@ -1,4 +1,5 @@
 import argparse
+import errno
 import json
 import os
 import sys
@@ -15,7 +16,13 @@ def _stream(model: Model, languages: list[str] | None, source: BufferedReader) -
 
     def emit(events):
         for event in events:
-            print(json.dumps({'type': kinds[type(event)], **asdict(event)}), flush=True)
+            try:
+                print(json.dumps({'type': kinds[type(event)], **asdict(event)}), flush=True)
+            except OSError as exc:
+                # Windows reports a closed pipe as EINVAL.
+                if os.name == 'nt' and exc.errno == errno.EINVAL:
+                    raise BrokenPipeError(errno.EPIPE, 'Broken pipe') from exc
+                raise
 
     with model.stream(language=languages) as stream:
         carry = b''
