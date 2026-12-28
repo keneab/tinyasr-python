@@ -7,13 +7,13 @@ if [[ $# != 2 ]]; then
 fi
 python=$1
 bin=bin
-[[ $OSTYPE == msys* ]] && bin=Scripts
 wheel="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 cp -R tests "$work/"
 cd "$work"
 uv venv --python "$python" env
+[[ -d env/Scripts ]] && bin=Scripts
 uv pip install --python "env/$bin/python" --only-binary=:all: "$wheel"
 unset PYTHONPATH
 PATH="$work/env/$bin" TINYASR_TEST_LIVE=1 "env/$bin/python" -c '
