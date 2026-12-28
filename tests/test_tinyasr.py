@@ -280,7 +280,16 @@ class CacheTests(unittest.TestCase):
                 opener.return_value.open.return_value = io.BytesIO(data)
                 self.assertEqual(_models._cached('ar', False).read_bytes(), data)
 
-
+def send_ctrl_c(child):
+    # A helper joins the child's console and presses Ctrl+C there.
+    subprocess.run([sys.executable, '-c', '''
+import ctypes, sys
+k = ctypes.windll.kernel32
+k.FreeConsole()
+assert k.AttachConsole(int(sys.argv[1]))
+k.SetConsoleCtrlHandler(None, True)
+assert k.GenerateConsoleCtrlEvent(0, 0)
+''', str(child.pid)], check=True, timeout=10)
 @unittest.skipUnless(os.environ.get('TINYASR_TEST_LIVE'), 'requires model downloads')
 class InstalledSmoke(unittest.TestCase):
     @classmethod
@@ -416,9 +425,13 @@ except KeyboardInterrupt:
         split = 32_000 * 4 + 1
         command = [str(Path(sys.executable).with_name('tinyasr')), 'stream', '--model', str(recognizer),
                    '--vad', str(vad), '--offline', '--language', 'ar']
+        if os.name == 'nt':
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
         for interrupt in (False, True):
             with self.subTest(interrupt=interrupt), subprocess.Popen(
                 command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0),
             ) as child:
                 try:
                     child.stdin.write(pcm[:split])
@@ -435,7 +448,12 @@ except KeyboardInterrupt:
                         output += block
                     watchdog.cancel()
                     if interrupt:
-                        child.send_signal(signal.SIGINT)
+                        if os.name == 'nt':
+                            send_ctrl_c(child)
+                            time.sleep(0.5)
+                            child.stdin.close()  # Ctrl+C doesn't wake a pipe read
+                        else:
+                            child.send_signal(signal.SIGINT)
                         self.assertEqual(child.wait(timeout=10), 130)
                         remaining, stderr = child.communicate(timeout=10)
                         self.assertIn(b'interrupted', stderr)
