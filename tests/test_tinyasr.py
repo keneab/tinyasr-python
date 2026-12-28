@@ -341,8 +341,8 @@ from tinyasr import Model, _audio
 
 model = Model(sys.argv[2], vad=sys.argv[3], offline=True)
 pcm = b''.join(_audio.chunks(Path(sys.argv[1]))) * 40
-signal.signal(signal.SIGALRM, signal.default_int_handler)
-signal.setitimer(signal.ITIMER_REAL, 0.1)
+import _thread, threading
+threading.Timer(0.1, _thread.interrupt_main).start()
 try:
     model._native.transcribe([pcm], ['ar'])
 except KeyboardInterrupt:
@@ -530,8 +530,10 @@ with model.stream() as stream:
             raise AssertionError('finish was not in progress when the signal ran')
         raise KeyboardInterrupt
 
-    signal.signal(signal.SIGALRM, interrupt)
-    signal.setitimer(signal.ITIMER_REAL, 0.001)
+    import _thread, threading
+    signal.signal(signal.SIGINT, interrupt)
+    timer = threading.Timer(0.001, _thread.interrupt_main)
+    timer.start()
     try:
         stream.finish()
     except KeyboardInterrupt:
@@ -539,7 +541,7 @@ with model.stream() as stream:
     else:
         raise AssertionError('finish was not interrupted')
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
+        timer.cancel()
 
     assert stream.finish() == ()
     try:
